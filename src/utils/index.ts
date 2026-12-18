@@ -230,15 +230,132 @@ export const getExcerpt = async (url: string) => {
 
 const isYouTubeUrl = (url: string) => {
   try {
+    const hostname = new URL(url).hostname.toLowerCase()
     return (
-      url.includes('www.youtube.com') ||
-      url.includes('youtube.com') ||
-      url.includes('youtu.be') ||
-      url.includes('.youtube.com')
+      hostname === 'youtu.be' ||
+      hostname === 'youtube.com' ||
+      hostname.endsWith('.youtube.com')
     )
   } catch {
     return false
   }
+}
+
+export const getYouTubeVideoId = (url: string) => {
+  try {
+    const parsed = new URL(url)
+    const hostname = parsed.hostname.toLowerCase()
+
+    if (hostname === 'youtu.be') {
+      return parsed.pathname.split('/').filter(Boolean)[0] ?? null
+    }
+    if (hostname !== 'youtube.com' && !hostname.endsWith('.youtube.com')) {
+      return null
+    }
+    if (parsed.pathname === '/watch') {
+      return parsed.searchParams.get('v')
+    }
+
+    const [kind, videoId] = parsed.pathname.split('/').filter(Boolean)
+    return ['embed', 'shorts', 'live'].includes(kind) ? (videoId ?? null) : null
+  } catch {
+    return null
+  }
+}
+
+const YOUTUBE_GENERIC_DESCRIPTION =
+  'Enjoy the videos and music you love, upload original content, and share it all with friends, family, and the world on YouTube.'
+
+const usableYouTubeDescription = (value: unknown) => {
+  if (typeof value !== 'string') {
+    return null
+  }
+  const description = decodeHtmlEntities(value).trim()
+  if (!description || description === YOUTUBE_GENERIC_DESCRIPTION) {
+    return null
+  }
+  return description
+}
+
+const fetchYouTubeDescription = async (videoId: string, watchUrl: string) => {
+  // Use the official API when configured. It is the most stable source for the
+  // complete description, but keep a no-key fallback for existing deployments.
+  if (process.env.YOUTUBE_API_KEY) {
+    try {
+      const apiUrl = new URL('https://www.googleapis.com/youtube/v3/videos')
+      apiUrl.searchParams.set('part', 'snippet')
+      apiUrl.searchParams.set('id', videoId)
+      apiUrl.searchParams.set('key', process.env.YOUTUBE_API_KEY)
+      const apiRes = await fetch(apiUrl)
+      if (apiRes.ok) {
+        const apiData = await apiRes.json()
+        const description = usableYouTubeDescription(
+          apiData?.items?.[0]?.snippet?.description,
+        )
+        if (description) {
+          return description
+        }
+      }
+    } catch (e) {
+      console.error('[youtubeOEmbed] Data API lookup failed', e)
+    }
+  }
+
+  const headers = {
+    'user-agent':
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+    'accept-language': 'ko-KR,ko;q=0.9,en;q=0.8',
+    cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+410',
+  }
+  try {
+    const htmlRes = await fetch(watchUrl, { headers })
+    if (htmlRes.ok) {
+      const html = await htmlRes.text()
+      const shortDesc = html.match(
+        new RegExp(`"shortDescription":"((?:\\\\.|[^"])*)"`),
+      )
+      const description = usableYouTubeDescription(
+        shortDesc?.[1] ? decodeJsonString(shortDesc[1]) : null,
+      )
+      if (description) {
+        return description
+      }
+    }
+  } catch (e) {
+    console.error('[youtubeOEmbed] watch page lookup failed', e)
+  }
+
+  // YouTube's public web page sometimes returns a consent/bot page. The player
+  // endpoint still supplies videoDetails.shortDescription in that case.
+  try {
+    const playerRes = await fetch(
+      'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+      {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          videoId,
+          context: {
+            client: {
+              clientName: 'ANDROID',
+              clientVersion: '20.10.38',
+              hl: 'ko',
+              gl: 'KR',
+            },
+          },
+        }),
+      },
+    )
+    if (playerRes.ok) {
+      const playerData = await playerRes.json()
+      return usableYouTubeDescription(
+        playerData?.videoDetails?.shortDescription,
+      )
+    }
+  } catch (e) {
+    console.error('[youtubeOEmbed] player lookup failed', e)
+  }
+  return null
 }
 
 const youtubeOEmbed = async (url: string) => {
@@ -257,38 +374,17 @@ const youtubeOEmbed = async (url: string) => {
   const data = await res.json()
   let description = 'not found'
   let favicon = 'https://www.youtube.com/favicon.ico'
+  const videoId = getYouTubeVideoId(url)
 
   try {
-    const htmlRes = await fetch(url, {
-      headers: {
-        'user-agent':
-          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        'accept-language': 'en-US,en;q=0.9',
-      },
-    })
-    if (htmlRes.ok) {
-      const html = await htmlRes.text()
-      const ogDesc =
-        html.match(new RegExp(`property="og:description" content="([^"]+)"`)) ??
-        html.match(new RegExp(`name="description" content="([^"]+)"`))
-      const shortDesc = html.match(
-        new RegExp(`"shortDescription":"((?:\\\\.|[^"])*)"`),
-      )
-      if (ogDesc?.[1]) {
-        description = ogDesc[1]
-      }
-      if (shortDesc?.[1]) {
-        description = decodeJsonString(shortDesc[1])
-      }
-      const iconMatch = html.match(
-        new RegExp(`<link[^>]*rel="(?:shortcut )?icon"[^>]*href="([^"]+)"`),
-      )
-      if (iconMatch?.[1]) {
-        favicon = resolveUrl(iconMatch[1], url)
+    if (videoId) {
+      const actualDescription = await fetchYouTubeDescription(videoId, url)
+      if (actualDescription) {
+        description = actualDescription
       }
     }
   } catch (e) {
-    console.error('[youtubeOEmbed] html fallback failed', e)
+    console.error('[youtubeOEmbed] description lookup failed', e)
   }
 
   return {
@@ -306,6 +402,18 @@ const decodeJsonString = (value: string) => {
     return value
   }
 }
+
+const decodeHtmlEntities = (value: string) =>
+  value.replace(/&(#x?[0-9a-f]+|amp|quot|apos|lt|gt);/gi, (_, entity) => {
+    const named = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' }
+    const lower = entity.toLowerCase()
+    if (lower in named) {
+      return named[lower]
+    }
+    const hex = lower.startsWith('#x')
+    const codePoint = parseInt(lower.slice(hex ? 2 : 1), hex ? 16 : 10)
+    return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : _
+  })
 
 const resolveUrl = (href: string, baseUrl: string) => {
   if (!href) {
