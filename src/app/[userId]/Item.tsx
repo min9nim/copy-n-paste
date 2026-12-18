@@ -1,7 +1,7 @@
 'use client'
 
 import useIsMobile from '@/hooks/useIsMobile'
-import { colorByExpireAt, req } from '@/utils'
+import { colorByExpireAt, req, xExcerptFromUrl } from '@/utils'
 import { clsNms, enableUrl, go, nl2br } from 'mingutils'
 import { useParams } from 'next/navigation'
 import { useRef, useState } from 'react'
@@ -15,10 +15,19 @@ export default function Item({ item, pre, setList }) {
   const [loading, setLoading] = useState<boolean>(false)
   const isMobile = useIsMobile()
   const imgWidth = isMobile ? 100 : 200
+  const xExcerpt = item.url ? xExcerptFromUrl(item.url) : null
+  const preview = xExcerpt
+    ? {
+        title: xExcerpt.title,
+        desc: xExcerpt.description,
+        image: xExcerpt.image,
+        favicon: xExcerpt.favicon,
+      }
+    : item
   const faviconSrc =
-    item.favicon && item.favicon !== 'not found' ? item.favicon : ''
+    preview.favicon && preview.favicon !== 'not found' ? preview.favicon : ''
   const previewImage =
-    item.image && item.image !== 'not found' ? item.image : faviconSrc
+    preview.image && preview.image !== 'not found' ? preview.image : faviconSrc
 
   const deleteItem = async item => {
     const result = await Swal.fire({
@@ -78,7 +87,7 @@ export default function Item({ item, pre, setList }) {
           }}
         />
       )}
-      {item.title && (
+      {preview.title && (
         <div className="flex flex-row px-3 items-center gap-2">
           <div className="flex flex-col gap-1">
             <div className="flex flex-row gap-1 items-center">
@@ -90,7 +99,7 @@ export default function Item({ item, pre, setList }) {
                 target="_blank"
                 className="font-bold text-gray-100 cursor-pointer not-italic"
               >
-                {item.title}
+                {preview.title}
               </a>
             </div>
 
@@ -99,7 +108,7 @@ export default function Item({ item, pre, setList }) {
                 <img
                   src={previewImage}
                   style={{ float: 'right', maxWidth: imgWidth, marginLeft: 3 }}
-                  alt={item.title}
+                  alt={preview.title}
                 />
               )}
               <a
@@ -107,7 +116,7 @@ export default function Item({ item, pre, setList }) {
                 target="_blank"
                 className="text-sm text-gray-400 cursor-pointer not-italic"
               >
-                {item.desc}
+                {preview.desc}
               </a>
             </div>
           </div>

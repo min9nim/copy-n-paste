@@ -49,66 +49,20 @@ const matchFaviconHref = (html: string) => {
   return reverse?.[1]
 }
 
-export async function xExcerpt(tweetId) {
-  const result = await req.get(
-    `https://api.x.com/2/tweets`,
-    {
-      ids: tweetId,
-      'tweet.fields': 'created_at',
-      expansions: 'author_id',
-      'user.fields': 'created_at',
-    },
-    { headers: { Authorization: 'Bearer ' + process.env.X_AUTH_TOKEN } },
+export const xExcerptFromUrl = (url: string) => {
+  const match = url.match(
+    /https?:\/\/(?:www\.)?(?:x\.com|twitter\.com)\/([^/?#]+)\/status\/\d+/i,
   )
+  if (!match) return null
 
-  console.log('xExcerpt result', result)
-
-  assert(result.data.length > 0, `No x data`)
-  assert(result.includes.users.length > 0, 'No users info')
-
-  const tweet = result.data[0]
-  const user = result.includes.users[0]
-
+  const username = match[1]
   return {
-    title: tweet.text.slice(0, 20) + `- ${user.name} (@${user.username}) on X`,
-    description: tweet.text.slice(0, 100),
+    title: `@${username}의 X 게시물`,
+    description: 'X에서 게시물 보기',
     image: '',
     favicon: 'https://abs.twimg.com/favicons/twitter-pip.3.ico',
   }
 }
-
-export const getTweetId = url => {
-  // https://x.com/btclog29/status/1860281373136945349
-  const regex = /x\.com\/(?:\w+)\/status\/(\d+)/
-  const match = url.match(regex)
-  return match ? match[1] : null
-}
-
-/*
-{
-  "data": [
-    {
-      "text": "하~ 발작버튼 오지네\n어디서 개뼉다구 같은 말로 혹세무민하고 앉았냐 https://t.co/VpnDFldlHm",
-      "author_id": "1589247257215262720",
-      "edit_history_tweet_ids": [
-        "1859800387009876461"
-      ],
-      "created_at": "2024-11-22T03:25:40.000Z",
-      "id": "1859800387009876461"
-    }
-  ],
-  "includes": {
-    "users": [
-      {
-        "username": "btclog29",
-        "name": "Keating in the rabbit hole⚡",
-        "created_at": "2022-11-06T13:24:12.000Z",
-        "id": "1589247257215262720"
-      }
-    ]
-  }
-}
-  */
 
 export default function excerptFromHtml(html, url) {
   const title =
@@ -198,10 +152,10 @@ export const colorByExpireAt = (expireAt, nowTimestamp) => ({
 })
 
 export const getExcerpt = async (url: string) => {
-  const tweetId = getTweetId(url)
+  const xExcerpt = xExcerptFromUrl(url)
   let excerpt
-  if (tweetId) {
-    excerpt = await xExcerpt(tweetId)
+  if (xExcerpt) {
+    excerpt = xExcerpt
   } else if (isYouTubeUrl(url)) {
     excerpt = await youtubeOEmbed(url)
   } else {
